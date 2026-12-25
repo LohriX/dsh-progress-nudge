@@ -1,0 +1,55 @@
+{
+  "name": "dsh-progress-nudge",
+  "version": "0.2.0",
+  "private": false,
+  "type": "module",
+  "description": "DSH 进度汇报提示：在系统提示词最前面加入可编辑的汇报规则，设置页可查看、修改、启停和恢复默认。",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.5"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "progress",
+    "narration",
+    "settings"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LohriX/dsh-progress-nudge.git"
+  },
+  "homepage": "https://github.com/LohriX/dsh-progress-nudge#readme",
+  "bugs": {
+    "url": "https://github.com/LohriX/dsh-progress-nudge/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "license": "MIT"
+}

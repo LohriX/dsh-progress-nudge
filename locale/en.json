@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Progress updates nudge",
+    "description": "Adds an editable progress-reporting rule near the front of the system prompt: send a 1–2 sentence update before starting and before each tool call, and catch up before continuing after two silent steps. The settings page can view, edit, enable, disable, and reset it.",
+    "detail": "docs/DETAIL.md"
+  }
+}

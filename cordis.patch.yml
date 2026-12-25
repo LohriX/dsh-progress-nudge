@@ -1,0 +1,4 @@
+- insert:
+    - id: progress-nudge
+      name: dsh-progress-nudge
+      config: {}

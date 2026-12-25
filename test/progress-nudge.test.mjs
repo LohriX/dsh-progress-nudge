@@ -114,6 +114,25 @@ test('POST saves enabled and prompt through configEditor', async () => {
   assert.deepEqual(JSON.parse(res.body).settings, { enabled: false, prompt: '新提示词' })
 })
 
+test('POST allows an empty prompt when disabled and falls back to default on re-enable', async () => {
+  let saved
+  const editor = {
+    async edit(entry, updater) {
+      saved = updater({ enabled: true, prompt: '旧提示词' })
+    },
+  }
+  const { ctx, routes } = fakeContext(editor)
+  apply(ctx, { enabled: true, prompt: '旧提示词' })
+
+  const res = fakeResponse()
+  await routes[0].handler(fakeRequest('POST', '/progress-nudge/api', {
+    settings: { enabled: false, prompt: '' },
+  }), res)
+  assert.equal(res.code, 200)
+  assert.deepEqual(saved, { enabled: false, prompt: '' })
+  assert.deepEqual(resolveConfig(saved), { enabled: false, prompt: DEFAULT_PROMPT })
+})
+
 test('POST rejects empty or oversized prompts and missing editor', async () => {
   const { ctx, routes } = fakeContext({ edit: async () => {} })
   apply(ctx, {})

@@ -84,8 +84,8 @@ export function apply(ctx, rawConfig) {
         const incoming = body && typeof body.settings === 'object' && !Array.isArray(body.settings) ? body.settings : {}
         const nextEnabled = typeof incoming.enabled === 'boolean' ? incoming.enabled : config.enabled
         const nextPrompt = typeof incoming.prompt === 'string' ? incoming.prompt : config.prompt
-        if (!nextPrompt.trim()) {
-          sendJson(res, 400, { ok: false, message: '提示词不能为空；要关闭请使用启用开关。' })
+        if (nextEnabled && !nextPrompt.trim()) {
+          sendJson(res, 400, { ok: false, message: '启用时提示词不能为空；要关闭请取消勾选“启用进度汇报提示”。' })
           return
         }
         if (nextPrompt.length > MAX_PROMPT_CHARS) {

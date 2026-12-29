@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
 [data-pn-count][data-over]{color:var(--dsw-alias-state-error-primary,#c05555)}
 [data-pn-check]{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px}
 [data-pn-check] input{margin:0;accent-color:var(--dsw-alias-brand-primary,#4b6bfb);cursor:pointer}
+[data-pn-link-row]{display:flex;flex-direction:column;gap:4px}
 [data-pn-textarea]{width:100%;box-sizing:border-box;min-height:190px;resize:vertical;font-family:inherit;font-size:12.5px;line-height:1.75;padding:10px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));background:var(--dsw-alias-bg-base,transparent);color:var(--dsw-alias-label-primary,inherit)}
 [data-pn-textarea]:disabled{opacity:.55;cursor:not-allowed}
 [data-pn-textarea]:focus{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-brand-primary,#4b6bfb));outline-offset:1px}
@@ -43,13 +44,60 @@ window.__ModuleLoader__.load({
       return json
     }
 
+    const DEFAULT_INTEGRATIONS = { memo: true, frugal: true, cost: false }
+    const normalizeIntegrations = (value) => Object.assign(
+      {},
+      DEFAULT_INTEGRATIONS,
+      value && typeof value === 'object' && !Array.isArray(value) ? value : {},
+    )
+
     function Page() {
       const [data, setData] = useState(null)
       const [draft, setDraft] = useState(null)
+      const [links, setLinks] = useState(null)
       const [busy, setBusy] = useState(false)
       const [saving, setSaving] = useState(false)
       const [err, setErr] = useState('')
       const [msg, setMsg] = useState('')
+
+      // 只读探测本地插件的现有接口，用来提示联动是否真的可用；不写它们的数据。
+      const loadLinks = useCallback(async () => {
+        const next = {}
+        try {
+          const json = await getJson('/frugal/api')
+          const session = (json.stats && json.stats.session) || {}
+          next.frugal = {
+            ok: true,
+            mode: (json.settings && json.settings.mode) || '未知',
+            savedChars: Number(json.stats && json.stats.savedChars) || 0,
+            measuredTokensSaved: Number(session.measuredTokensSaved) || 0,
+            layers: json.layers || null,
+            cacheHitRate: json.live && Number.isFinite(Number(json.live.cacheHitRate)) ? Number(json.live.cacheHitRate) : null,
+            braking: Boolean(json.braking && json.braking.brake),
+          }
+        } catch {
+          next.frugal = { ok: false }
+        }
+        try {
+          const json = await getJson('/memo/api')
+          const notes = Array.isArray(json.notes)
+            ? json.notes.filter((note) => note && note.scope === 'wall' && note.deletedAt === undefined)
+            : []
+          next.memo = { ok: true, count: notes.length, pinned: notes.filter((note) => note.pinned === true).length }
+        } catch {
+          next.memo = { ok: false }
+        }
+        try {
+          const json = await getJson('/token-ledger/api?days=1&summary=1')
+          const turns = Array.isArray(json.bySession)
+            ? json.bySession.reduce((sum, item) => sum + (Number(item && item.turns) || 0), 0)
+            : 0
+          next.ledger = { ok: true, cost: Number(json.totals && json.totals.cost) || 0, turns }
+        } catch {
+          next.ledger = { ok: false }
+        }
+        setLinks(next)
+      }, [])
 
       const load = useCallback(async () => {
         setBusy(true)
@@ -58,17 +106,26 @@ window.__ModuleLoader__.load({
         try {
           const json = await getJson('/progress-nudge/api')
           setData(json)
-          setDraft({ enabled: json.settings.enabled, prompt: json.settings.prompt })
+          setDraft({
+            enabled: json.settings.enabled,
+            prompt: json.settings.prompt,
+            integrations: normalizeIntegrations(json.settings.integrations),
+          })
+          void loadLinks()
         } catch (e) {
           setErr(String((e && e.message) || e))
         } finally {
           setBusy(false)
         }
-      }, [])
+      }, [loadLinks])
 
       useEffect(() => { load() }, [load])
 
-      const dirty = !!(data && draft && (draft.enabled !== data.settings.enabled || draft.prompt !== data.settings.prompt))
+      const dirty = !!(data && draft && (
+        draft.enabled !== data.settings.enabled
+        || draft.prompt !== data.settings.prompt
+        || JSON.stringify(normalizeIntegrations(draft.integrations)) !== JSON.stringify(normalizeIntegrations(data.settings.integrations))
+      ))
       const canEdit = !!(data && data.canEdit)
       const promptLen = draft ? draft.prompt.length : 0
       const maxChars = (data && data.maxPromptChars) || 8000
@@ -100,17 +157,29 @@ window.__ModuleLoader__.load({
           const json = await getJson('/progress-nudge/api', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ settings: { enabled: draft.enabled, prompt: draft.prompt } }),
+            body: JSON.stringify({
+              settings: {
+                enabled: draft.enabled,
+                prompt: draft.prompt,
+                integrations: normalizeIntegrations(draft.integrations),
+              },
+            }),
           })
-          setData((prev) => (prev ? Object.assign({}, prev, { settings: json.settings }) : prev))
-          setDraft({ enabled: json.settings.enabled, prompt: json.settings.prompt })
+          const saved = Object.assign({}, json.settings, { integrations: normalizeIntegrations(json.settings.integrations) })
+          setData((prev) => (prev ? Object.assign({}, prev, { settings: saved }) : prev))
+          setDraft({
+            enabled: saved.enabled,
+            prompt: saved.prompt,
+            integrations: normalizeIntegrations(saved.integrations),
+          })
           setMsg('已保存。新会话会直接使用新提示词；当前会话会在下一步收到系统提示词更新。')
+          setTimeout(() => { void loadLinks() }, 1500)
         } catch (e) {
           setErr(String((e && e.message) || e))
         } finally {
           setSaving(false)
         }
-      }, [draft, saving, tooLong, emptyWhenEnabled])
+      }, [draft, saving, tooLong, emptyWhenEnabled, loadLinks])
 
       const reset = useCallback(() => {
         if (!data || !data.defaults) return
@@ -121,10 +190,37 @@ window.__ModuleLoader__.load({
 
       const discard = useCallback(() => {
         if (!data) return
-        setDraft({ enabled: data.settings.enabled, prompt: data.settings.prompt })
+        setDraft({
+          enabled: data.settings.enabled,
+          prompt: data.settings.prompt,
+          integrations: normalizeIntegrations(data.settings.integrations),
+        })
         setMsg('')
         setErr('')
       }, [data])
+
+      const updateIntegration = (id, value) => {
+        setDraft((prev) => (prev ? Object.assign({}, prev, {
+          integrations: Object.assign({}, normalizeIntegrations(prev.integrations), { [id]: value }),
+        }) : prev))
+        setMsg('')
+      }
+
+      const linkStatus = (id) => {
+        if (!links) return '正在检测联动插件…'
+        const status = id === 'memo' ? links.memo : id === 'frugal' ? links.frugal : links.ledger
+        if (!status || !status.ok) return '未检测到（未安装或未启用）'
+        if (id === 'memo') return '已检测到：全局便签 ' + status.count + ' 条（置顶 ' + status.pinned + '）'
+        if (id === 'frugal') {
+          const parts = ['当前档位 ' + status.mode, '累计少送入上下文 ' + status.savedChars + ' 字符']
+          if (status.measuredTokensSaved > 0) parts.push('实测估算省 ' + status.measuredTokensSaved + ' token')
+          if (status.layers) parts.push('L1/L2/L3 ' + (status.layers.l1?.count || 0) + '/' + (status.layers.l2?.count || 0) + '/' + (status.layers.l3?.count || 0))
+          if (status.cacheHitRate != null) parts.push('缓存命中 ' + Math.round(status.cacheHitRate * 100) + '%')
+          if (status.braking) parts.push('物理刹车已触发')
+          return '已检测到：' + parts.join('，')
+        }
+        return '已检测到：今日约 ¥' + status.cost.toFixed(2) + '，' + status.turns + ' 轮'
+      }
 
       if (busy && !data) {
         return h('div', { 'data-pn-page': '' },
@@ -139,8 +235,8 @@ window.__ModuleLoader__.load({
 
       return h('div', { 'data-pn-page': '' },
         h('div', { 'data-pn-head': '' },
-          h('div', { 'data-pn-title': '' }, '进度汇报提示'),
-          h('div', { 'data-pn-sub': '' }, '系统提示词 · behavior:progress-updates · 顺序 100'),
+          h('div', { 'data-pn-title': '' }, '阶段检查点'),
+          h('div', { 'data-pn-sub': '' }, '系统提示词 · lohrix:checkpoint-protocol · 顺序 110'),
           h('div', { 'data-pn-spacer': '' }),
           h('button', {
             'data-pn-btn': '',
@@ -148,7 +244,7 @@ window.__ModuleLoader__.load({
             disabled: busy || saving || dirty,
             title: dirty ? '有未保存的修改，请先保存或放弃修改再刷新' : '重新读取当前配置',
           }, busy ? '刷新中…' : '刷新')),
-        h('div', { 'data-pn-hint': '' }, '这段文字会固定注入系统提示词，位于人设前缀之后、工具说明之前。文本不随轮次变化，不会破坏前缀缓存。'),
+        h('div', { 'data-pn-hint': '' }, '这是独立的系统提示词段，不会覆盖官方 behavior:progress-updates：官方负责过程播报，本段负责阶段交付检查点（已完成 / 已验证 / 下一步）。文本不随轮次变化，不会破坏前缀缓存；联动规则按下方开关追加。'),
         h('div', { 'data-pn-box': '' },
           h('label', { 'data-pn-check': '' },
             h('input', {
@@ -161,8 +257,8 @@ window.__ModuleLoader__.load({
                 setMsg('')
               },
             }),
-            h('span', {}, '启用进度汇报提示')),
-          h('div', { 'data-pn-hint': '', id: 'pn-enabled-help' }, draft.enabled ? '已启用：模型会在动手前和每次调用工具前汇报。' : '已停用：不会注入这段系统提示词。停用时提示词可以留空，重新启用会回退默认提示词。')),
+            h('span', {}, '启用阶段检查点')),
+          h('div', { 'data-pn-hint': '', id: 'pn-enabled-help' }, draft.enabled ? '已启用：模型会在阶段交付点给出检查点。' : '已停用：不会注入这段系统提示词。停用时提示词可以留空，重新启用会回退默认提示词。')),
         h('div', { 'data-pn-box': '' },
           h('div', { 'data-pn-row': '' },
             h('div', { 'data-pn-box-title': '' }, '提示词内容'),
@@ -184,6 +280,23 @@ window.__ModuleLoader__.load({
           }),
           fieldError ? h('div', { 'data-pn-err': '', id: 'pn-prompt-error', role: 'alert' }, fieldError) : null,
           h('div', { 'data-pn-hint': '', id: 'pn-prompt-help' }, '只写希望模型遵守的汇报规则；不要在这里放密钥或隐私信息。')),
+        h('div', { 'data-pn-box': '' },
+          h('div', { 'data-pn-box-title': '' }, '与本地插件联动'),
+          h('div', { 'data-pn-hint': '' }, '勾选后会在检查点规则里追加对应的联动句；仅在对应工具真正可用时注入，未安装或停用时自动不追加。'),
+          [
+            { id: 'memo', label: 'dsh-memo：跨会话的决定、约束与未完成项写入全局便签墙' },
+            { id: 'frugal', label: 'dsh-frugal：折叠输出只引摘要与落盘路径，项目结论先看 project_context' },
+            { id: 'cost', label: 'dsh-token-ledger：阶段检查点按需附上至今用量（默认关闭，避免多一次工具调用）' },
+          ].map((item) => h('div', { key: item.id, 'data-pn-link-row': '' },
+            h('label', { 'data-pn-check': '' },
+              h('input', {
+                type: 'checkbox',
+                checked: draft.integrations ? draft.integrations[item.id] === true : false,
+                disabled: !canEdit || saving,
+                onChange: (e) => updateIntegration(item.id, e.target.checked),
+              }),
+              h('span', {}, item.label)),
+            h('div', { 'data-pn-hint': '' }, linkStatus(item.id))))),
         h('div', { 'data-pn-actions': '' },
           h('button', {
             'data-pn-btn': '',
@@ -211,7 +324,7 @@ window.__ModuleLoader__.load({
         const slots = (typeof ctx.get === 'function' ? ctx.get('slots') : undefined) || ctx.slots
         if (!slots) return
         slots.inject('settings.section', () => slots.register(
-          { name: 'settings.section', id: 'progress-nudge', order: 38, label: '进度汇报' },
+          { name: 'settings.section', id: 'progress-nudge', order: 38, label: '阶段检查点' },
           () => h(Page)))
       },
     }

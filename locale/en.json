@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Progress updates nudge",
-    "description": "Adds an editable progress-reporting rule near the front of the system prompt: send a 1–2 sentence update before starting and before each tool call, and catch up before continuing after two silent steps. The settings page can view, edit, enable, disable, and reset it.",
+    "title": "Stage checkpoints (progress nudge)",
+    "description": "Adds an editable stage-delivery checkpoint rule under its own section name, separate from the official behavior:progress-updates section: report what finished, what was verified, and what comes next at deliverables, blockers/risky steps, and handoff. Optional rules integrate dsh-frugal, dsh-memo, and dsh-token-ledger; the settings page can view, edit, enable, disable, reset, and inspect live local-plugin status.",
     "detail": "docs/DETAIL.md"
   }
 }

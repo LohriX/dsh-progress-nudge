@@ -1,40 +1,60 @@
-# dsh-progress-nudge · 进度汇报提示
+# dsh-progress-nudge · 阶段检查点
 
-给 DeepSeek Harness 加一段可编辑的进度汇报规则，缓解 DeepSeek 在多步工具任务中长时间不向用户汇报、闷头“雷霆大思考”的问题。
+给 DeepSeek Harness 加一段可编辑的**阶段交付检查点**规则：官方 `@deepseek-ai/dsh-progress-updates` 负责“动手前和过程中的 1–2 句进度播报”，本插件负责在**可验证的小目标完成、遇到阻塞/风险、长任务收尾**时给出“已完成 / 已验证 / 下一步”的检查点，并可按开关联动你的本地插件 `dsh-frugal`、`dsh-memo`、`dsh-token-ledger`。
 
 ## 它做什么
 
-插件在系统提示词顺序 `100` 处注册 `behavior:progress-updates` 段，紧跟人设前缀之后、工具说明之前。文本固定，不随轮次变化，不会破坏前缀缓存。
+插件在系统提示词顺序 `110` 处注册独立段落 `lohrix:checkpoint-protocol`（**不再使用**官方的 `behavior:progress-updates` 段名）。因此在 `standard` / `ptc` / `cordis` 预设下不会被官方同名段覆盖，也不会和官方文本重复：官方讲过程播报，本段讲阶段交付点。
 
-默认注入的提示词：
+默认注入的核心提示词（可在设置页修改）：
 
 ```text
-## 进度汇报（必须执行）
-开始动手前，以及之后每次调用工具前，先用 1–2 句话向用户汇报：刚刚发现了什么或完成了什么，接下来准备做什么。用用户当前使用的语言。
-例如：“已确认问题出在配置加载顺序，接下来我会修改插件入口并跑一遍验证。”
-如果已经连续两步没有对用户说话，下一步调用工具前必须先补一句进度，再继续。
-汇报只讲结论、动作和下一步，不展开内部思考，不写客套话。
+## 阶段交付检查点（dsh-progress-nudge）
+官方进度更新（behavior:progress-updates）已要求你在动手前和自然检查点用 1–2 句说明进展；若当前没有这条规则，也请这样做。本段只补充**阶段交付点**，不重复过程播报。
+在这些时点先给用户一个检查点，再继续调用工具：
+1. 一个可验证的小目标刚完成（改了文件、跑完测试、查清资料）；
+2. 遇到失败、阻塞、需要用户拍板，或准备执行有风险/不可逆的操作；
+3. 长任务收尾或准备交接；如果已连续两次工具调用没有向用户汇报，也立即补一个。
+检查点格式（1–3 句，按需删减）：已完成什么 / 验证了什么（命令或路径:行号）/ 下一步做什么；有阻塞就问清需要用户确认什么。
+只讲结论、动作与下一步，不展开内部思考，不写客套话；引用证据时给路径或命令输出，不要只说结论句。
 ```
+
+0.2.x 的旧默认提示词会被自动迁移到新默认文本（只匹配旧默认全文；你自己改过的提示词保持不变），避免旧文本和新段一起出现、重复要求模型汇报。
+
+## 与本地插件联动
+
+设置页的“与本地插件联动”有三项开关，勾选后会在核心提示词末尾追加对应规则；**只有对应工具真的注册在当前作用域时才注入**，没安装或停用时不追加、不报错：
+
+| 开关 | 关联插件 / 工具 | 注入的联动规则 |
+|---|---|---|
+| `memo`（默认开） | `dsh-memo` / `memo` | 跨会话要保留的决定、约束或未完成项，记到全局便签墙并在检查点里说明；普通进度不写便签。 |
+| `frugal`（默认开） | `dsh-frugal` / `project_context` | 折叠过的输出只引用摘要与落盘路径，确需细节按行读取；项目结构/依赖结论先看 Project Context Cache，改动后重新校验。 |
+| `cost`（默认关） | `dsh-token-ledger` / `token_ledger` | 长任务跨多个阶段或用户关心花费时，可在阶段检查点查询一次至今用量并概述，不要每次进度都调用。 |
+
+设置页还会只读探测这三个插件的现有接口并显示状态（`/frugal/api`、`/memo/api`、`/token-ledger/api?days=1&summary=1`），未启用时显示“未检测到”，不影响本插件保存。探测只读，不写它们的数据。
 
 ## 设置页
 
-安装后在 **设置 → 进度汇报** 里可以直接看到并调整：
+安装后在 **设置 → 阶段检查点** 里可以：
 
-- **启用进度汇报提示**：关闭后不再注入这段系统提示词。
-- **提示词内容**：多行文本框，可直接修改措辞、示例和汇报时机，最多 8000 字符。
-- **保存**：写入当前 profile 的插件配置，新会话直接生效；当前会话会在下一步收到系统提示词更新。
-- **恢复默认提示词**：只把文本框恢复为默认提示词，不会改变启用状态；点击保存后生效。
-- **放弃修改**：丢弃尚未保存的编辑。
+- **启用阶段检查点**：关闭后不再注入这段系统提示词。
+- **提示词内容**：编辑核心检查点规则，最多 8000 字符。
+- **与本地插件联动**：勾选 `memo` / `frugal` / `cost` 三项，并查看联动插件的实时状态摘要。
+- **保存**：经 DSH 的 `configEditor` 写入当前 profile 的插件配置，不手改 `cordis.patch.yml`；新会话直接生效。
+- **恢复默认提示词**：只把文本框恢复为默认核心提示词，不改启用状态；点击保存后生效。
+- **放弃修改 / 刷新**：丢弃未保存编辑或重新读取当前配置。
 
-设置页通过 `/progress-nudge/api` 读写配置，复用 DSH 的 `configEditor`，不会手改 profile 的 `cordis.patch.yml`。
+## 与 DSH 官方进度更新的关系
 
-## 与 DSH 4.0 的关系
-
-DSH 4.0 新增了 `@deepseek-ai/dsh-progress-updates`，在 standard、PTC 和 cordis 预设中紧跟 persona 挂载，注入的是一句英文提示：
+DSH 0.4 在 `standard`、`PTC`、`cordis` 预设中挂了 `@deepseek-ai/dsh-progress-updates`，注册同名段 `behavior:progress-updates`、顺序 `100`，内容是：
 
 > Send the user a 1–2 sentence update before starting and at natural checkpoints so they can follow along. Say what you just found or finished, and what you're doing next.
 
-本插件沿用它的位置（顺序 `100`）和“刚发现/完成什么 + 接下来做什么”的结构，但把时机加强为“每次调用工具前”，并补上中文示例和连续两步沉默后的自检，更针对默认 flash 上不爱开口的情况。
+官方规则是“同名段由最近作用域覆盖”，所以 0.2.x 用同名段会被预设覆盖、实际不生效。0.3.0 起：
+
+- 改用独立段名 `lohrix:checkpoint-protocol`、顺序 `110`，与官方段并存；
+- 文本不再重复“每次调用工具前汇报”，而是补充官方没有定义的**阶段交付检查点**；
+- 不引用轮次时间戳等易变内容，避免破坏前缀缓存。
 
 ## 安装
 
@@ -44,13 +64,13 @@ Desktop：在插件管理里添加本目录，或执行：
 dsh plugin --profile <profile> add /path/to/dsh-progress-nudge
 ```
 
-也可以从 GitHub 安装：
+也可以从 GitHub 安装（发布新版本后）：
 
 ```sh
 dsh plugin --profile <profile> add github:LohriX/dsh-progress-nudge
 ```
 
-安装后确认插件行 `progress-nudge` 处于启用状态，刷新页面后进入 **设置 → 进度汇报**。新会话会直接带上系统提示词段 `behavior:progress-updates`。
+安装后确认插件行 `progress-nudge` 处于启用状态，刷新页面后进入 **设置 → 阶段检查点**。
 
 ## 配置项
 
@@ -62,15 +82,19 @@ dsh plugin --profile <profile> add github:LohriX/dsh-progress-nudge
   config:
     enabled: true
     prompt: |
-      ## 进度汇报（必须执行）
+      ## 阶段交付检查点（dsh-progress-nudge）
       ...
+    integrations:
+      memo: true
+      frugal: true
+      cost: false
 ```
 
-`enabled` 为 `false` 时不注册系统提示词段；启用状态下 `prompt` 为空会被拒绝，停用状态下可以留空，重新启用时回退到默认提示词。
+`enabled` 为 `false` 时不注册系统提示词段；启用状态下 `prompt` 为空会回退默认提示词，重新启用时使用新默认文本。`integrations` 省略时使用 `{ memo: true, frugal: true, cost: false }`。
 
 ## 关闭
 
-在设置页取消勾选“启用进度汇报提示”并保存，或在插件管理中停用「进度汇报提示」。
+在设置页取消勾选“启用阶段检查点”并保存，或在插件管理中停用「阶段检查点」。
 
 ## 许可
 

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Stage checkpoints (progress nudge)",
-    "description": "Adds an editable stage-delivery checkpoint rule under its own section name, separate from the official behavior:progress-updates section: report what finished, what was verified, and what comes next at deliverables, blockers/risky steps, and handoff. Optional rules integrate dsh-frugal, dsh-memo, and dsh-token-ledger; the settings page can view, edit, enable, disable, reset, and inspect live local-plugin status.",
+    "description": "Adds an editable stage-delivery checkpoint rule under its own section name, separate from the official behavior:progress-updates section: report what finished, what was verified, and what comes next at deliverables, blockers/risky steps, and handoff. Optional rules integrate dsh-frugal, dsh-memo, and dsh-token-ledger. Also retries a `stop` model attempt whose tool-call arguments are malformed before the tool runs. The settings page can view, edit, enable, disable, reset, and inspect live local-plugin status.",
     "detail": "docs/DETAIL.md"
   }
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "阶段检查点（进度提示）",
-    "description": "独立于官方 behavior:progress-updates 的阶段交付检查点：在完成小目标、遇到阻塞/风险、长任务收尾时给出“已完成 / 已验证 / 下一步”，并可按开关联动 dsh-frugal、dsh-memo、dsh-token-ledger。设置页可查看、修改、启停和恢复默认。",
+    "description": "独立于官方 behavior:progress-updates 的阶段交付检查点：在完成小目标、遇到阻塞/风险、长任务收尾时给出“已完成 / 已验证 / 下一步”，并可按开关联动 dsh-frugal、dsh-memo、dsh-token-ledger。内置工具参数损坏自动重试（模型截断工具参数 JSON 时丢弃该次尝试并重发）。设置页可查看、修改、启停和恢复默认。",
     "detail": "docs/DETAIL.md"
   }
 }

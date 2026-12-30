@@ -9,6 +9,7 @@ import {
   composeSectionText,
   DEFAULT_INTEGRATIONS,
   DEFAULT_PROMPT,
+  DEFAULT_TOOL_ARG_RETRY,
   INTEGRATION_LINES,
   INTEGRATION_TOOLS,
   LEGACY_DEFAULT_PROMPT,
@@ -18,6 +19,7 @@ import {
   SECTION_NAME,
   SECTION_ORDER,
 } from '../index.js'
+import { isValidToolArguments, malformedToolCalls, MAX_RETRIES_LIMIT, normalizeToolArgRetry } from '../lib/tool-arg-retry.js'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -43,10 +45,15 @@ function fakeRequest(method, url, body) {
 function fakeContext(editor) {
   const sections = []
   const routes = []
+  const events = {}
   const ctx = {
     get(name) { return name === 'configEditor' ? editor : undefined },
     fiber: { entry: { id: 'progress-nudge' } },
     effect(fn) { fn() },
+    on(event, listener) {
+      (events[event] ||= []).push(listener)
+      return () => {}
+    },
     systemPrompt: {
       section(section) {
         sections.push(section)
@@ -60,15 +67,15 @@ function fakeContext(editor) {
       },
     },
   }
-  return { ctx, sections, routes }
+  return { ctx, sections, routes, events }
 }
 
 test('resolveConfig uses defaults and preserves custom prompt and integrations', () => {
-  assert.deepEqual(resolveConfig({}), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS } })
-  assert.deepEqual(resolveConfig({ enabled: false, prompt: '  自定义  ' }), { enabled: false, prompt: '  自定义  ', integrations: { ...DEFAULT_INTEGRATIONS } })
-  assert.deepEqual(resolveConfig({ prompt: '   ' }), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS } })
+  assert.deepEqual(resolveConfig({}), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
+  assert.deepEqual(resolveConfig({ enabled: false, prompt: '  自定义  ' }), { enabled: false, prompt: '  自定义  ', integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
+  assert.deepEqual(resolveConfig({ prompt: '   ' }), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
   assert.deepEqual(resolveConfig({ integrations: { memo: false, cost: true, bogus: true } }).integrations, { memo: false, frugal: true, cost: true })
-  assert.deepEqual(plainConfig(resolveConfig({})), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS } })
+  assert.deepEqual(plainConfig(resolveConfig({})), { enabled: true, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
 })
 
 test('legacy default prompt migrates to the stage-checkpoint contract', () => {
@@ -116,6 +123,7 @@ test('apply registers a distinct prompt section and exposes GET settings', async
     enabled: true,
     prompt: '自定义提示词',
     integrations: { memo: false, frugal: false, cost: false },
+    toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY },
   })
   assert.equal(json.defaults.prompt, DEFAULT_PROMPT)
   assert.deepEqual(json.defaults.integrations, { ...DEFAULT_INTEGRATIONS })
@@ -178,8 +186,8 @@ test('POST saves enabled and prompt through configEditor', async () => {
     settings: { enabled: false, prompt: '新提示词' },
   }), res)
   assert.equal(res.code, 200)
-  assert.deepEqual(saved, { enabled: false, prompt: '新提示词', integrations: { ...DEFAULT_INTEGRATIONS } })
-  assert.deepEqual(JSON.parse(res.body).settings, { enabled: false, prompt: '新提示词', integrations: { ...DEFAULT_INTEGRATIONS } })
+  assert.deepEqual(saved, { enabled: false, prompt: '新提示词', integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
+  assert.deepEqual(JSON.parse(res.body).settings, { enabled: false, prompt: '新提示词', integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
 })
 
 test('POST persists integration toggles with the prompt', async () => {
@@ -216,8 +224,8 @@ test('POST allows an empty prompt when disabled and falls back to default on re-
     settings: { enabled: false, prompt: '' },
   }), res)
   assert.equal(res.code, 200)
-  assert.deepEqual(saved, { enabled: false, prompt: '', integrations: { ...DEFAULT_INTEGRATIONS } })
-  assert.deepEqual(resolveConfig(saved), { enabled: false, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS } })
+  assert.deepEqual(saved, { enabled: false, prompt: '', integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
+  assert.deepEqual(resolveConfig(saved), { enabled: false, prompt: DEFAULT_PROMPT, integrations: { ...DEFAULT_INTEGRATIONS }, toolArgRetry: { ...DEFAULT_TOOL_ARG_RETRY } })
 })
 
 test('POST rejects empty or oversized prompts and missing editor', async () => {
@@ -304,4 +312,104 @@ test('client 读取 frugal 新字段：实测节省、分层、缓存命中与�
   assert.ok(source.includes('layers'))
   assert.ok(source.includes('cacheHitRate'))
   assert.ok(source.includes('braking'))
+})
+
+test('工具参数损坏自动重试：默认开启、参数校验与上限钳制', () => {
+  assert.deepEqual(DEFAULT_TOOL_ARG_RETRY, { enabled: true, maxRetriesPerStep: 2 })
+  assert.deepEqual(normalizeToolArgRetry(undefined), { enabled: true, maxRetriesPerStep: 2 })
+  assert.deepEqual(normalizeToolArgRetry({ enabled: false, maxRetriesPerStep: 1 }), { enabled: false, maxRetriesPerStep: 1 })
+  assert.equal(normalizeToolArgRetry({ maxRetriesPerStep: 999 }).maxRetriesPerStep, MAX_RETRIES_LIMIT)
+  assert.equal(normalizeToolArgRetry({ maxRetriesPerStep: -1 }).maxRetriesPerStep, 2)
+  assert.equal(normalizeToolArgRetry({ maxRetriesPerStep: 0 }).maxRetriesPerStep, 0)
+  assert.equal(isValidToolArguments(''), true)
+  assert.equal(isValidToolArguments('{}'), true)
+  assert.equal(isValidToolArguments('{"command":"echo hi"}'), true)
+  assert.equal(isValidToolArguments('{"command":"Get-ChildItem'), false)
+  assert.equal(isValidToolArguments('[]'), false)
+  assert.equal(isValidToolArguments('"text"'), false)
+  assert.equal(isValidToolArguments('null'), false)
+  assert.equal(malformedToolCalls([
+    { type: 'text', text: 'x' },
+    { type: 'tool-call', id: 'ok', name: 'pwsh', arguments: '{"command":"echo hi"}' },
+    { type: 'tool-call', id: 'bad', name: 'pwsh', arguments: '{"command":' },
+  ]).length, 1)
+})
+
+test('工具参数截断时在 request-finish 丢弃该次尝试并重试，超限后放行', async () => {
+  const { ctx, events } = fakeContext(undefined)
+  apply(ctx, { enabled: false, toolArgRetry: { enabled: true, maxRetriesPerStep: 1 } })
+  assert.equal(events['agent/assistant-stream']?.length, 1)
+  assert.equal(events['agent/request-finish']?.length, 1)
+  const onStream = events['agent/assistant-stream'][0]
+  const onFinish = events['agent/request-finish'][0]
+  const agent = {}
+  const sendAttempt = (attemptId, block) => onStream({ agent, frame: { type: 'chunk', attemptId, chunk: { type: 'block-end', index: 0, block } } })
+  let nextCalls = 0
+  const next = async () => { nextCalls += 1; return undefined }
+
+  // 第一次：参数被截断，finish 却是 stop → 重试，且不调用 next()
+  sendAttempt('a1', { type: 'tool-call', id: 't1', name: 'pwsh', arguments: '{"command":"Get-ChildItem' })
+  assert.deepEqual(await onFinish({ agent, turn: 1, step: 3, attemptId: 'a1', reason: { kind: 'stop' } }, next), { kind: 'retry' })
+  assert.equal(nextCalls, 0)
+
+  // 同一步第二次再坏：重试预算（1）用完，放行给 DSH 原有报错流程
+  sendAttempt('a2', { type: 'tool-call', id: 't2', name: 'pwsh', arguments: '{"command":' })
+  assert.equal(await onFinish({ agent, turn: 1, step: 3, attemptId: 'a2', reason: { kind: 'stop' } }, next), undefined)
+  assert.equal(nextCalls, 1)
+
+  // 新的一步重新获得预算
+  sendAttempt('a3', { type: 'tool-call', id: 't3', name: 'pwsh', arguments: '{"command":' })
+  assert.deepEqual(await onFinish({ agent, turn: 1, step: 4, attemptId: 'a3', reason: { kind: 'stop' } }, next), { kind: 'retry' })
+
+  // 合法参数直接放行，不消耗预算；error/aborted 不接管
+  sendAttempt('a4', { type: 'tool-call', id: 't4', name: 'pwsh', arguments: '{"command":"echo hi"}' })
+  assert.equal(await onFinish({ agent, turn: 1, step: 4, attemptId: 'a4', reason: { kind: 'stop' } }, next), undefined)
+  assert.equal(nextCalls, 2)
+  assert.equal(await onFinish({ agent, turn: 1, step: 4, attemptId: 'a4', reason: { kind: 'error' } }, next), undefined)
+  assert.equal(nextCalls, 3)
+  sendAttempt('a5', { type: 'tool-call', id: 't5', name: 'pwsh', arguments: '{"command":"echo hi"}' })
+  assert.equal(await onFinish({ agent, turn: 1, step: 5, attemptId: 'a5', reason: { kind: 'stop' } }, next), undefined)
+})
+
+test('toolArgRetry.enabled=false 时不注册监听；设置页保存提示词不会冲掉重试配置', async () => {
+  const plain = fakeContext(undefined)
+  apply(plain.ctx, { enabled: false, toolArgRetry: { enabled: false } })
+  assert.equal(plain.events['agent/request-finish'], undefined)
+  assert.equal(plain.events['agent/assistant-stream'], undefined)
+
+  let saved
+  const editor = {
+    async edit(entry, updater) {
+      saved = updater({
+        enabled: true,
+        prompt: '旧',
+        integrations: { memo: true, frugal: true, cost: false },
+        toolArgRetry: { enabled: true, maxRetriesPerStep: 1 },
+      })
+    },
+  }
+  const { ctx, routes } = fakeContext(editor)
+  apply(ctx, { enabled: false, toolArgRetry: { enabled: true, maxRetriesPerStep: 1 } })
+
+  const res = fakeResponse()
+  await routes[0].handler(fakeRequest('POST', '/progress-nudge/api', {
+    settings: { enabled: true, prompt: '只改提示词', integrations: { memo: true, frugal: true, cost: false } },
+  }), res)
+  assert.equal(res.code, 200)
+  assert.deepEqual(saved.toolArgRetry, { enabled: true, maxRetriesPerStep: 1 })
+
+  // 显式提交 toolArgRetry 时能改并钳制上限
+  const res2 = fakeResponse()
+  await routes[0].handler(fakeRequest('POST', '/progress-nudge/api', {
+    settings: { toolArgRetry: { enabled: false, maxRetriesPerStep: 99 } },
+  }), res2)
+  assert.equal(res2.code, 200)
+  assert.deepEqual(saved.toolArgRetry, { enabled: false, maxRetriesPerStep: MAX_RETRIES_LIMIT })
+})
+
+test('client 设置页包含工具参数重试开关与次数输入', async () => {
+  const source = await readFile(join(root, 'client.js'), 'utf8')
+  assert.ok(source.includes('updateToolArgRetry'))
+  assert.ok(source.includes('pn-retry-help'))
+  assert.ok(source.includes("updateToolArgRetry('maxRetriesPerStep'"))
 })

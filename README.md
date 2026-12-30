@@ -21,13 +21,21 @@
 
 0.2.x 的旧默认提示词会被自动迁移到新默认文本（只匹配旧默认全文；你自己改过的提示词保持不变），避免旧文本和新段一起出现、重复要求模型汇报。
 
-## 与本地插件联动
+## 工具参数损坏自动重试
 
+模型偶尔会在长工具调用里把 `arguments` 的 JSON 截断或写坏，却仍以 `stop` 结束本次请求；DSH 严格解析失败后会报 `invalid arguments: "arguments" must be an object`，浪费一步。插件额外监听两个 DSH 事件，和 `dsh-frugal` 的钩子互不干扰：
+
+- `agent/assistant-stream`：收集每次尝试里 `tool-call` 块结束时的参数。
+- `agent/request-finish`：若结束原因是 `stop` 且任一参数不是合法 JSON 对象，返回 `{ kind: 'retry' }`，循环在写入日志、执行工具之前丢弃这次尝试并重发同一请求。
+
+每个 `turn:step` 最多重试 `maxRetriesPerStep` 次（默认 2，硬上限 5）；预算用完或参数合法时交回 DSH 原有的报错自纠流程。重试不重跑 `agent/pre-step`，也不会产生 `tool/result` 报错记录。该功能独立于阶段检查点开关，可在设置页或配置里单独关闭。
+
+## 与本地插件联动
 设置页的“与本地插件联动”有三项开关，勾选后会在核心提示词末尾追加对应规则；**只有对应工具真的注册在当前作用域时才注入**，没安装或停用时不追加、不报错：
 
 | 开关 | 关联插件 / 工具 | 注入的联动规则 |
 |---|---|---|
-| `memo`（默认开） | `dsh-memo` / `memo` | 跨会话要保留的决定、约束或未完成项，记到全局便签墙并在检查点里说明；普通进度不写便签。 |
+| `memo`（默认开） | `dsh-memo` / `memo` | 要记录的决定、约束或未完成项，用 memo 工具记到本会话便签（默认 scope=session，不写便签墙）并在检查点里说明；普通进度不写便签。 |
 | `frugal`（默认开） | `dsh-frugal` / `project_context` | 折叠过的输出只引用摘要与落盘路径，确需细节按行读取；项目结构/依赖结论先看 Project Context Cache，改动后重新校验。 |
 | `cost`（默认关） | `dsh-token-ledger` / `token_ledger` | 长任务跨多个阶段或用户关心花费时，可在阶段检查点查询一次至今用量并概述，不要每次进度都调用。 |
 
@@ -40,6 +48,7 @@
 - **启用阶段检查点**：关闭后不再注入这段系统提示词。
 - **提示词内容**：编辑核心检查点规则，最多 8000 字符。
 - **与本地插件联动**：勾选 `memo` / `frugal` / `cost` 三项，并查看联动插件的实时状态摘要。
+- **工具参数损坏自动重试**：单独开关并设置每步最多重试次数（0–5），默认开启、每步 2 次。
 - **保存**：经 DSH 的 `configEditor` 写入当前 profile 的插件配置，不手改 `cordis.patch.yml`；新会话直接生效。
 - **恢复默认提示词**：只把文本框恢复为默认核心提示词，不改启用状态；点击保存后生效。
 - **放弃修改 / 刷新**：丢弃未保存编辑或重新读取当前配置。
@@ -88,9 +97,12 @@ dsh plugin --profile <profile> add github:LohriX/dsh-progress-nudge
       memo: true
       frugal: true
       cost: false
+    toolArgRetry:
+      enabled: true
+      maxRetriesPerStep: 2
 ```
 
-`enabled` 为 `false` 时不注册系统提示词段；启用状态下 `prompt` 为空会回退默认提示词，重新启用时使用新默认文本。`integrations` 省略时使用 `{ memo: true, frugal: true, cost: false }`。
+`enabled` 为 `false` 时不注册系统提示词段；启用状态下 `prompt` 为空会回退默认提示词，重新启用时使用新默认文本。`integrations` 省略时使用 `{ memo: true, frugal: true, cost: false }`。`toolArgRetry` 省略时使用 `{ enabled: true, maxRetriesPerStep: 2 }`。
 
 ## 关闭
 

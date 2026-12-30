@@ -1,9 +1,9 @@
 {
   "name": "dsh-progress-nudge",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": false,
   "type": "module",
-  "description": "DSH 阶段检查点：独立于官方进度提示的交付检查点规则，可联动 dsh-frugal / dsh-memo / dsh-token-ledger，设置页可查看、修改、启停和恢复默认。",
+  "description": "DSH 阶段检查点：独立于官方进度提示的交付检查点规则，可联动 dsh-frugal / dsh-memo / dsh-token-ledger，内置工具参数损坏自动重试，设置页可查看、修改、启停和恢复默认。",
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },

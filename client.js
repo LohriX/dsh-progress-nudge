@@ -50,6 +50,15 @@ window.__ModuleLoader__.load({
       DEFAULT_INTEGRATIONS,
       value && typeof value === 'object' && !Array.isArray(value) ? value : {},
     )
+    const DEFAULT_TOOL_ARG_RETRY = { enabled: true, maxRetriesPerStep: 2 }
+    const normalizeToolArgRetry = (value) => {
+      const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+      const n = Number(input.maxRetriesPerStep)
+      return {
+        enabled: input.enabled !== false,
+        maxRetriesPerStep: Number.isFinite(n) && n >= 0 ? Math.min(5, Math.floor(n)) : DEFAULT_TOOL_ARG_RETRY.maxRetriesPerStep,
+      }
+    }
 
     function Page() {
       const [data, setData] = useState(null)
@@ -80,10 +89,13 @@ window.__ModuleLoader__.load({
         }
         try {
           const json = await getJson('/memo/api')
-          const notes = Array.isArray(json.notes)
-            ? json.notes.filter((note) => note && note.scope === 'wall' && note.deletedAt === undefined)
-            : []
-          next.memo = { ok: true, count: notes.length, pinned: notes.filter((note) => note.pinned === true).length }
+          const notes = Array.isArray(json.notes) ? json.notes.filter((note) => note && note.deletedAt === undefined) : []
+          const wall = notes.filter((note) => note.scope === 'wall')
+          const session = notes.filter((note) => note.scope === 'session')
+          next.memo = {
+            ok: true, count: wall.length, sessionCount: session.length,
+            pinned: notes.filter((note) => note.pinned === true).length,
+          }
         } catch {
           next.memo = { ok: false }
         }
@@ -110,6 +122,7 @@ window.__ModuleLoader__.load({
             enabled: json.settings.enabled,
             prompt: json.settings.prompt,
             integrations: normalizeIntegrations(json.settings.integrations),
+            toolArgRetry: normalizeToolArgRetry(json.settings.toolArgRetry),
           })
           void loadLinks()
         } catch (e) {
@@ -125,6 +138,7 @@ window.__ModuleLoader__.load({
         draft.enabled !== data.settings.enabled
         || draft.prompt !== data.settings.prompt
         || JSON.stringify(normalizeIntegrations(draft.integrations)) !== JSON.stringify(normalizeIntegrations(data.settings.integrations))
+        || JSON.stringify(normalizeToolArgRetry(draft.toolArgRetry)) !== JSON.stringify(normalizeToolArgRetry(data.settings.toolArgRetry))
       ))
       const canEdit = !!(data && data.canEdit)
       const promptLen = draft ? draft.prompt.length : 0
@@ -162,15 +176,20 @@ window.__ModuleLoader__.load({
                 enabled: draft.enabled,
                 prompt: draft.prompt,
                 integrations: normalizeIntegrations(draft.integrations),
+                toolArgRetry: normalizeToolArgRetry(draft.toolArgRetry),
               },
             }),
           })
-          const saved = Object.assign({}, json.settings, { integrations: normalizeIntegrations(json.settings.integrations) })
+          const saved = Object.assign({}, json.settings, {
+            integrations: normalizeIntegrations(json.settings.integrations),
+            toolArgRetry: normalizeToolArgRetry(json.settings.toolArgRetry),
+          })
           setData((prev) => (prev ? Object.assign({}, prev, { settings: saved }) : prev))
           setDraft({
             enabled: saved.enabled,
             prompt: saved.prompt,
             integrations: normalizeIntegrations(saved.integrations),
+            toolArgRetry: normalizeToolArgRetry(saved.toolArgRetry),
           })
           setMsg('已保存。新会话会直接使用新提示词；当前会话会在下一步收到系统提示词更新。')
           setTimeout(() => { void loadLinks() }, 1500)
@@ -194,6 +213,7 @@ window.__ModuleLoader__.load({
           enabled: data.settings.enabled,
           prompt: data.settings.prompt,
           integrations: normalizeIntegrations(data.settings.integrations),
+          toolArgRetry: normalizeToolArgRetry(data.settings.toolArgRetry),
         })
         setMsg('')
         setErr('')
@@ -206,11 +226,18 @@ window.__ModuleLoader__.load({
         setMsg('')
       }
 
+      const updateToolArgRetry = (id, value) => {
+        setDraft((prev) => (prev ? Object.assign({}, prev, {
+          toolArgRetry: Object.assign({}, normalizeToolArgRetry(prev.toolArgRetry), { [id]: value }),
+        }) : prev))
+        setMsg('')
+      }
+
       const linkStatus = (id) => {
         if (!links) return '正在检测联动插件…'
         const status = id === 'memo' ? links.memo : id === 'frugal' ? links.frugal : links.ledger
         if (!status || !status.ok) return '未检测到（未安装或未启用）'
-        if (id === 'memo') return '已检测到：全局便签 ' + status.count + ' 条（置顶 ' + status.pinned + '）'
+        if (id === 'memo') return '已检测到：全局便签 ' + status.count + ' 条，会话便签 ' + (status.sessionCount || 0) + ' 条（置顶 ' + status.pinned + '）'
         if (id === 'frugal') {
           const parts = ['当前档位 ' + status.mode, '累计少送入上下文 ' + status.savedChars + ' 字符']
           if (status.measuredTokensSaved > 0) parts.push('实测估算省 ' + status.measuredTokensSaved + ' token')
@@ -260,6 +287,34 @@ window.__ModuleLoader__.load({
             h('span', {}, '启用阶段检查点')),
           h('div', { 'data-pn-hint': '', id: 'pn-enabled-help' }, draft.enabled ? '已启用：模型会在阶段交付点给出检查点。' : '已停用：不会注入这段系统提示词。停用时提示词可以留空，重新启用会回退默认提示词。')),
         h('div', { 'data-pn-box': '' },
+          h('div', { 'data-pn-box-title': '' }, '工具参数损坏自动重试'),
+          h('label', { 'data-pn-check': '' },
+            h('input', {
+              type: 'checkbox',
+              checked: draft.toolArgRetry.enabled,
+              disabled: !canEdit || saving,
+              'aria-describedby': 'pn-retry-help',
+              onChange: (e) => updateToolArgRetry('enabled', e.target.checked),
+            }),
+            h('span', {}, '启用工具参数损坏自动重试')),
+          h('div', { 'data-pn-row': '' },
+            h('span', { 'data-pn-hint': '' }, '每步最多重试次数'),
+            h('input', {
+              type: 'number',
+              min: 0,
+              max: 5,
+              step: 1,
+              value: draft.toolArgRetry.maxRetriesPerStep,
+              disabled: !canEdit || saving || !draft.toolArgRetry.enabled,
+              'aria-label': '每步最多重试次数',
+              style: { width: '56px' },
+              onChange: (e) => {
+                const n = Number(e.target.value)
+                updateToolArgRetry('maxRetriesPerStep', Number.isFinite(n) && n >= 0 ? Math.min(5, Math.floor(n)) : 0)
+              },
+            })),
+          h('div', { 'data-pn-hint': '', id: 'pn-retry-help' }, draft.toolArgRetry.enabled ? '模型把工具参数截断/写坏却仍以 stop 结束时，丢弃该次尝试并自动重发同一请求；预算用完或参数合法时交回 DSH 原有流程。重试发生在工具执行前，不会产生报错日志。' : '已停用：参数损坏仍由 DSH 报错后交回模型自行纠正。')),
+        h('div', { 'data-pn-box': '' },
           h('div', { 'data-pn-row': '' },
             h('div', { 'data-pn-box-title': '' }, '提示词内容'),
             h('div', { 'data-pn-spacer': '' }),
@@ -284,7 +339,7 @@ window.__ModuleLoader__.load({
           h('div', { 'data-pn-box-title': '' }, '与本地插件联动'),
           h('div', { 'data-pn-hint': '' }, '勾选后会在检查点规则里追加对应的联动句；仅在对应工具真正可用时注入，未安装或停用时自动不追加。'),
           [
-            { id: 'memo', label: 'dsh-memo：跨会话的决定、约束与未完成项写入全局便签墙' },
+            { id: 'memo', label: 'dsh-memo：决定、约束与未完成项写入本会话便签（默认，不写便签墙）' },
             { id: 'frugal', label: 'dsh-frugal：折叠输出只引摘要与落盘路径，项目结论先看 project_context' },
             { id: 'cost', label: 'dsh-token-ledger：阶段检查点按需附上至今用量（默认关闭，避免多一次工具调用）' },
           ].map((item) => h('div', { key: item.id, 'data-pn-link-row': '' },
